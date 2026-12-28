@@ -28,13 +28,13 @@ function abs(url) {
 function cleanText(s) {
   return (s || "")
     .replace(/\s+/g, " ")
-    .replace(/&#8217;/g, "'")
-    .replace(/&#8211;|&#8212;/g, "-")
-    .replace(/&#038;/g, "&")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&rsquo;|&lsquo;/g, "'")
+    .replace(/&laquo;|&raquo;/g, '"')
     .trim();
 }
 
@@ -73,7 +73,10 @@ export const getAllRecipes = cache(async function getAllRecipes() {
       const url = href.split("#")[0];
       if (seen.has(url)) return;
 
-      const card = $(el).closest("article, li, .post, .card, div");
+      const postCard = $(el).closest(".post_card").first();
+      const card = postCard.length
+        ? postCard
+        : $(el).closest("article, li, .post, .card, div");
       // Prefer heading text inside the card (most reliable on M6)
       let title = cleanText(card.find("h2, h3, h4").first().text());
       if (title.length < 15) {
@@ -139,6 +142,7 @@ export const getAllRecipes = cache(async function getAllRecipes() {
     } else {
       // keep the one with better data
       if (!existing.image && r.image) existing.image = r.image;
+      if (!existing.date && r.date) existing.date = r.date;
       if (!existing.excerpt && r.excerpt) existing.excerpt = r.excerpt;
       if (r.title.length > existing.title.length && r.title.length < 180)
         existing.title = r.title;
