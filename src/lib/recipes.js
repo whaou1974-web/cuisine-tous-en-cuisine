@@ -1,0 +1,334 @@
+﻿import * as cheerio from "cheerio";
+import { cache } from "react";
+
+const BASE = "https://actu.m6.fr";
+const LISTING = `${BASE}/emissions/tous-en-cuisine`;
+const MAX_PAGES = 15;
+
+async function fetchHtml(url) {
+  const res = await fetch(url, {
+    headers: {
+      "user-agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+      accept: "text/html,application/xhtml+xml",
+    },
+    next: { revalidate: 604800 },
+  });
+  if (!res.ok) return null;
+  return res.text();
+}
+
+function abs(url) {
+  if (!url) return null;
+  if (url.startsWith("http")) return url;
+  if (url.startsWith("//")) return "https:" + url;
+  return BASE + url;
+}
+
+function cleanText(s) {
+  return (s || "")
+    .replace(/\s+/g, " ")
+    .replace(/&#8217;/g, "'")
+    .replace(/&#8211;|&#8212;/g, "-")
+    .replace(/&#038;/g, "&")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+export function slugFromUrl(url) {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split("/").filter(Boolean);
+    return parts[parts.length - 1] || parts[parts.length - 2];
+  } catch {
+    return url;
+  }
+}
+
+export const getAllRecipes = cache(async function getAllRecipes() {
+  const seen = new Set();
+  const recipes = [];
+
+  const pageNums = Array.from({ length: MAX_PAGES }, (_, i) => i + 1);
+  const pages = await Promise.all(
+    pageNums.map((n) =>
+      fetchHtml(n === 1 ? LISTING : `${LISTING}/page/${n}`)
+    )
+  );
+
+  for (const html of pages) {
+    if (!html) continue;
+    const $ = cheerio.load(html);
+
+    // Each recipe is represented by links to the same article; grab anchors that go to /recettes/ or /divertissement/ containing tous-en-cuisine
+    $("a[href]").each((_, el) => {
+      const href = $(el).attr("href") || "";
+      if (!href.includes("actu.m6.fr/")) return;
+      if (!/\/(recettes|divertissement)\//.test(href)) return;
+      if (!href.includes("tous-en-cuisine")) return;
+      if (href.includes("/page/")) return;
+      const url = href.split("#")[0];
+      if (seen.has(url)) return;
+
+      const card = $(el).closest("article, li, .post, .card, div");
+      // Prefer heading text inside the card (most reliable on M6)
+      let title = cleanText(card.find("h2, h3, h4").first().text());
+      if (title.length < 15) {
+        // Fallback: anchor text, but ignore if it looks like markup/too short
+        const t = cleanText($(el).text());
+        if (t.length >= 15 && !t.startsWith("<")) title = t;
+      }
+      // Last fallback: img alt
+      if (title.length < 15) {
+        const alt = cleanText(card.find("img").first().attr("alt") || $(el).find("img").attr("alt") || "");
+        if (alt.length >= 15) title = alt;
+      }
+      if (title.length < 15) return;
+
+      seen.add(url);
+
+      // image
+      let image = null;
+      const img = card.find("img").first();
+      image =
+        img.attr("data-src") ||
+        img.attr("data-lazy-src") ||
+        img.attr("src") ||
+        null;
+      if (image && (image.includes("data:image/svg") || image.startsWith("data:"))) {
+        image = img.attr("data-lazy-src") || img.attr("data-src") || img.attr("data-original") || null;
+      }
+      image = abs(image);
+
+      // date
+      let date = null;
+      const timeEl = card.find("time").first();
+      if (timeEl.length) {
+        date = timeEl.attr("datetime") || cleanText(timeEl.text()) || null;
+      }
+      if (!date) {
+        const m = card.text().match(/Publié le\s*(\d{2}\/\d{2}\/\d{4})/);
+        if (m) date = m[1];
+      }
+
+      // excerpt
+      let excerpt = "";
+      const p = card.find("p").first().text();
+      if (p) excerpt = cleanText(p).slice(0, 220);
+
+      recipes.push({
+        url,
+        slug: slugFromUrl(url),
+        title,
+        image,
+        date,
+        excerpt,
+      });
+    });
+  }
+
+  // Deduplicate by slug (some pages may be linked twice with slightly different text)
+  const bySlug = new Map();
+  for (const r of recipes) {
+    const existing = bySlug.get(r.slug);
+    if (!existing) {
+      bySlug.set(r.slug, r);
+    } else {
+      // keep the one with better data
+      if (!existing.image && r.image) existing.image = r.image;
+      if (!existing.excerpt && r.excerpt) existing.excerpt = r.excerpt;
+      if (r.title.length > existing.title.length && r.title.length < 180)
+        existing.title = r.title;
+    }
+  }
+
+  return Array.from(bySlug.values());
+});
+
+function parseFrenchDate(s) {
+  // dd/mm/yyyy
+  const m = (s || "").match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return null;
+}
+
+export function sortRecipes(recipes) {
+  return [...recipes].sort((a, b) => {
+    const da = parseFrenchDate(a.date) || "";
+    const db = parseFrenchDate(b.date) || "";
+    if (da !== db) return db.localeCompare(da);
+    return a.title.localeCompare(b.title, "fr");
+  });
+}
+
+export const getRecipeBySlug = cache(async function getRecipeBySlug(slug) {
+  const all = await getAllRecipes();
+  const found = all.find((r) => r.slug === slug);
+  const url = found?.url || `${BASE}/recettes/${slug}`;
+  const html = await fetchHtml(url);
+  if (!html) return found ? { ...found, ingredients: [], steps: [], sections: [] } : null;
+  return parseRecipePage(html, url, found);
+});
+
+function extractSectionList($, headingRegex) {
+  // Find heading containing the regex, then collect following li/p until next h2
+  const results = [];
+  let heading = null;
+  $("h2, h3").each((_, el) => {
+    const t = cleanText($(el).text());
+    if (headingRegex.test(t)) heading = $(el);
+  });
+  if (!heading) return results;
+
+  let node = heading.next();
+  while (node.length) {
+    const tag = ((node.tagName || node.name || "") + "").toLowerCase();
+    if (tag === "h2") break;
+    if (tag === "ul" || tag === "ol") {
+      node.find("li").each((_, li) => {
+        const t = cleanText($(li).text());
+        if (t) results.push(t);
+      });
+    } else if (tag === "p") {
+      const t = cleanText($(node).text());
+      // sometimes ingredients are in <p> lines
+      if (t && t.length > 2 && t.length < 300 && !/^étape/i.test(t) && !/^lire aussi/i.test(t)) {
+        // Heuristic: ingredient-like lines often start with number/bullet or contain 'g ', 'cl ', 'cuil'
+        if (/^[-•\d½¼⅓]/.test(t) || /\d+\s?(g|cl|ml|kg|cuil|tranche|botte|pincée|filet|branche|feuille|boîte)/i.test(t) || t.length < 120) {
+          results.push(t);
+        }
+      }
+    }
+    node = node.next();
+    if (results.length > 120) break;
+  }
+  // dedupe while preserving order
+  return [...new Set(results)];
+}
+
+function parseRecipePage(html, url, meta) {
+  const $ = cheerio.load(html);
+
+  const title =
+    cleanText($("h1").first().text()) ||
+    cleanText($('meta[property="og:title"]').attr("content")) ||
+    meta?.title ||
+    "Recette";
+
+  const image =
+    abs($('meta[property="og:image"]').attr("content")) ||
+    meta?.image ||
+    null;
+
+  const description =
+    cleanText($('meta[name="description"]').attr("content")) ||
+    meta?.excerpt ||
+    "";
+
+  const dateMatch = $("body").text().match(/Publié le\s*(\d{2}\/\d{2}\/\d{4})/);
+  const date = meta?.date || (dateMatch ? dateMatch[1] : null);
+
+  // Ingredients: try structured sections
+  let ingredients = extractSectionList($, /ingr[ée]dients?/i);
+  // Fallback: look for list items after "Ingrédients" in raw text block
+  if (ingredients.length === 0) {
+    $("ul li, ol li").each((_, li) => {
+      const t = cleanText($(li).text());
+      if (!t) return;
+      // only take if nearby context suggests ingredients
+    });
+    // broader fallback: grab li elements that look like ingredients
+    const candidates = [];
+    $("li").each((_, li) => {
+      const t = cleanText($(li).text());
+      if (t && t.length < 200 && /(\d|½|¼|cuil|g\b|cl\b|ml\b|kg\b|pincée|bouquet|tranche|filet)/i.test(t)) {
+        candidates.push(t);
+      }
+    });
+    // keep only if reasonable amount
+    if (candidates.length >= 3 && candidates.length <= 60) ingredients = [...new Set(candidates)];
+  }
+
+  // Steps
+  let steps = [];
+  // Look for "étape" headings / paragraphs
+  $("h2, h3, h4, p, li").each((_, el) => {
+    const tag = ((el.tagName || el.name || "") + "").toLowerCase();
+    const t = cleanText($(el).text());
+    if (!t) return;
+    if (/^étape\s*\d+/i.test(t)) {
+      // The step title; the next paragraph(s) may be the content
+      if (tag === "h2" || tag === "h3" || tag === "h4") {
+        steps.push({ title: t, text: "" });
+      } else {
+        steps.push({ title: t, text: "" });
+      }
+    } else if (steps.length > 0 && steps[steps.length - 1].text === "" && (tag === "p")) {
+      // attach description to last step
+      if (t.length > 20 && !/^lire aussi/i.test(t) && !/^ingr[ée]dients/i.test(t)) {
+        steps[steps.length - 1].text = t;
+      }
+    } else if (steps.length > 0 && (tag === "p") && t.length > 30 && !/^lire aussi/i.test(t) && !/ingr[ée]dients/i.test(t)) {
+      // Sometimes steps are just paragraphs in order after a step heading block
+      // avoid duplicating
+    }
+  });
+
+  // Fallback step extraction: get paragraphs after "étapes de préparation"
+  if (steps.length === 0) {
+    const stepSection = extractSectionList($, /étapes?\s+de\s+préparation|préparation/i);
+    if (stepSection.length > 0) {
+      steps = stepSection.map((t, i) => ({ title: `Étape ${i + 1}`, text: t }));
+    }
+  }
+
+  // Another fallback: capture p tags between "étapes" heading and next h2
+  if (steps.length === 0) {
+    let inSteps = false;
+    $("h2, h3, p, ol li").each((_, el) => {
+      const tag = ((el.tagName || el.name || "") + "").toLowerCase();
+      const t = cleanText($(el).text());
+      if ((tag === "h2" || tag === "h3") && /étape|préparation/i.test(t)) { inSteps = true; return; }
+      if (inSteps && (tag === "h2" || tag === "h3")) { inSteps = false; return; }
+      if (inSteps && t.length > 30 && !/^lire aussi/i.test(t)) {
+        steps.push({ title: `Étape ${steps.length + 1}`, text: t });
+      }
+    });
+  }
+
+  // Merge step title+text when title contains the text
+  steps = steps
+    .map((s) => ({ title: s.title.trim(), text: (s.text || "").trim() }))
+    .filter((s) => s.title || s.text);
+
+  // Clean ingredients - remove section labels that slipped in
+  ingredients = ingredients.filter((t) => {
+    if (/^ingr[ée]dients?$/i.test(t)) return false;
+    if (/^ustensiles?$/i.test(t)) return false;
+    if (/^pour\s+\d+/i.test(t)) return true; // keep "Pour X personnes" as marker? maybe filter
+    if (/^(pour la|pour le|pour les)\s/i.test(t)) return true;
+    return true;
+  });
+
+  return {
+    url,
+    slug: slugFromUrl(url),
+    title,
+    image,
+    date,
+    description,
+    ingredients,
+    steps,
+    source: "M6 / actu.m6.fr",
+  };
+}
+
+export async function getRecipeSlugs() {
+  const all = await getAllRecipes();
+  return all.map((r) => r.slug);
+}

@@ -1,36 +1,42 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+﻿# Tous en Cuisine — Recettes Cyril Lignac
 
-## Getting Started
+Site Next.js qui regroupe les recettes de l'émission **Tous en Cuisine** (Cyril Lignac, M6), avec mise à jour automatique hebdomadaire.
 
-First, run the development server:
+## Fonctionnalités
+
+- Liste des recettes "Tous en Cuisine" (scrapées depuis actu.m6.fr)
+- Recherche par nom de recette
+- Page détail : image, ingrédients, étapes, lien source
+- Mise à jour automatique 1 fois par semaine (ISR + cron Vercel)
+
+## Lancer en local
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Ouvrir http://localhost:3000.
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+## Déploiement sur Vercel (domaine `cuisine.vercel.app`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Pousser ce dossier dans un repo Git (GitHub/GitLab/Bitbucket).
+2. Importer le projet sur [vercel.com/new](https://vercel.com/new).
+3. Dans les réglages du projet Vercel, définir le nom de domaine/projet sur `cuisine` pour obtenir `cuisine.vercel.app` (si disponible).
+4. Déployer.
 
-## Learn More
+### Mise à jour automatique hebdomadaire
 
-To learn more about Next.js, take a look at the following resources:
+- Les pages utilisent `export const revalidate = 604800` (7 jours).
+- `vercel.json` déclare un cron Vercel :
+  - `GET /api/revalidate` chaque lundi à 06:00 UTC (`0 6 * * 1`).
+- Pour sécuriser l'endpoint (optionnel), ajouter la variable d'environnement `REVALIDATE_SECRET` dans Vercel, puis configurer le cron pour l'appeler avec le secret (ou appeler manuellement : `/api/revalidate?secret=...`).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+> Note : les crons Vercel nécessitent un plan qui les supporte (Hobby/Pro selon configuration Vercel actuelle). L'ISR (revalidate) fonctionne même sans cron dès qu'une requête arrive après expiration.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Source des données
 
-## Deploy on Vercel
+Les recettes sont récupérées depuis les pages publiques de M6 :
+- https://actu.m6.fr/emissions/tous-en-cuisine
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Ce projet n'est pas affilié à M6 ni à Cyril Lignac.

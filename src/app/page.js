@@ -1,69 +1,54 @@
-import Image from "next/image";
+﻿import { getAllRecipes, sortRecipes } from "@/lib/recipes";
+import RecipeBrowser from "@/components/RecipeBrowser";
 
-export default function Home() {
+// Revalidate the whole listing once per week (604800 seconds)
+export const revalidate = 604800;
+
+export default async function HomePage() {
+  let recipes = [];
+  let error = null;
+  try {
+    recipes = sortRecipes(await getAllRecipes());
+  } catch (e) {
+    console.error("Failed to load recipes:", e);
+    error = "Impossible de charger les recettes pour le moment.";
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.js
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="mx-auto max-w-6xl px-5 pb-10 sm:px-8">
+      <section className="py-12 sm:py-16">
+        <p className="fade-up mb-4 inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.22em] text-[#c45d2c]">
+          <span className="inline-block h-px w-6 bg-[#c45d2c]" />
+          M6 &bull; Cyril Lignac
+        </p>
+        <h1 className="fade-up font-display text-4xl leading-[1.1] tracking-tight text-[#2c2418] sm:text-6xl" style={{ animationDelay: "60ms" }}>
+          Toutes les recettes de{" "}
+          <span className="text-[#c45d2c]">Tous en Cuisine</span>
+        </h1>
+        <p className="fade-up mt-5 max-w-2xl text-base leading-relaxed text-[#6e6255] sm:text-lg" style={{ animationDelay: "120ms" }}>
+          Retrouvez les plats et desserts préparés par Cyril Lignac dans
+          l&apos;émission. Recherchez une recette, explorez les ingrédients et
+          cuisinez en direct depuis chez vous.
+        </p>
+        <div className="fade-up mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#8a7d6d]" style={{ animationDelay: "180ms" }}>
+          <span className="inline-flex items-center gap-2">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#8a9a6a]" />
+            {recipes.length} recettes
+          </span>
+          <span className="inline-flex items-center gap-2">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#d4a86a]" />
+            Mise à jour automatique chaque semaine
+          </span>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      </section>
+
+      {error ? (
+        <div className="rounded-lg border border-[#e8c9b8] bg-[#fff8f5] p-6 text-[#8a4a32]">
+          {error}
         </div>
-      </main>
+      ) : (
+        <RecipeBrowser recipes={recipes} />
+      )}
     </div>
   );
 }
