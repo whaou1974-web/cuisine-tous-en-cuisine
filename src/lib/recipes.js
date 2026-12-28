@@ -166,6 +166,72 @@ export function sortRecipes(recipes) {
   });
 }
 
+function normalize(s) {
+  return (s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+export function inferCategory(r) {
+  const t = normalize(`${r.title || ""} ${r.slug || ""} ${r.excerpt || ""}`);
+  const has = (...ws) => ws.some((w) => t.includes(normalize(w)));
+
+  const sweet = has(
+    "chocolat","gateau","biscuit","cookie","brownie","crumble","mousse",
+    "tiramisu","creme brulee","glace","sorbet","clafoutis","financier",
+    "madeleine","buche","galette des rois","pain perdu","pancake","beignet",
+    "compote","riz au lait","ile flottante","eclair","macaron","meringue",
+    "fraisier","charlotte","panna cotta","crepe sucree","gaufre","donut",
+    "chouquette","tarte aux pommes","tarte aux poires","tarte aux fraises",
+    "tarte au citron","tarte tatin","tarte fine","fondant au chocolat","moelleux",
+    "flan","sabayon","chantilly","caramel","praline","confiture",
+    "sundae","cheesecake","pavlova","tartelette sucree","fondant",
+    "mi-cuit","mi cuit","souffle sucre","soufflé sucré","crepes","crêpes",
+    "palet breton","palets bretons","rochers coco","rochers coco","sables",
+    "sablés","mendiant","truffe","nougat","calisson","brioche perdue",
+    "poire belle","pomme au four","fraise","framboise","myrtille","citron meringue",
+    "tarte au chocolat","cafe gourmand","café gourmand","douceur","gourmandise sucree"
+  );
+  const savoryTart = has("tarte salee","quiche","tarte aux legumes","tarte aux poireaux","tarte au fromage","tarte au thon","tarte fine aux legumes");
+  const apero = has(
+    "amuse-bouche","amuse bouche","apero","aperitif","verrine","guacamole",
+    "houmous","tapenade","samossa","samoussa","feuillete","gougere","cake sale",
+    "toast","canape","canapé","chips","dip","tzatziki","rillette","sable sale"
+  );
+  const entree = has(
+    "soupe","veloute","salade","carpaccio","ceviche","tartare","gravlax",
+    "terrine","gaspacho","bouillon","crudite","oeuf mayo","oeufs mayo",
+    "betterave","asperge","poireau vinaigrette","entree"
+  );
+  const plat = has(
+    "poulet","boeuf","veau","agneau","porc","canard","dinde","poisson",
+    "saumon","cabillaud","lotte","thon","crevette","moule","saint-jacques",
+    "st-jacques","coquille","pates","riz","risotto","burger","pizza","gratin",
+    "lasagne","parmentier","blanquette","pot-au-feu","curry","tajine","chili",
+    "hachis","croque","omelette","wok","ramen","nouilles","gnocchi","ravioli",
+    "filet","roti","mijote","daube","courge","legumes rotis","legumes rôtis",
+    "puree","chou farci","galette de","couscous","paella","kefta","brochette",
+    "navarin","carbonara","bolognaise","brandade","cassoulet","confit","magret",
+    "cote de","entrecote","entrecôte","steak","fajitas","wrap","kebab","pita",
+    "quinoa","polenta","ratatouille","poelee","poêlée","saute","sauté",
+    "nuggets de poulet","cordon bleu","volaille","gigot","epaule","épaule",
+    "paupiette","boulette","kefta","tian","clafoutis sale","clafoutis salé"
+  );
+
+  if (sweet && !savoryTart && !has("poulet sauce chocolat","mole")) return "Dessert";
+  if (apero && !plat) return "Apéritif";
+  if (entree && !plat && !sweet) return "Entrée";
+  if (plat) return "Plat";
+  if (entree) return "Entrée";
+  if (apero) return "Apéritif";
+  if (savoryTart) return "Plat";
+  if (has("tarte")) return "Dessert";
+  return "Plat";
+}
+
+export const CATEGORIES = ["Toutes", "Entrée", "Plat", "Dessert", "Apéritif"];
+
 export const getRecipeBySlug = cache(async function getRecipeBySlug(slug) {
   const all = await getAllRecipes();
   const found = all.find((r) => r.slug === slug);
