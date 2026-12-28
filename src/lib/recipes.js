@@ -252,11 +252,38 @@ export const getRecipeBySlug = cache(async function getRecipeBySlug(slug) {
   return parseRecipePage(html, url, found);
 });
 
-function extractSectionList($, headingRegex) {
+function elementTag(node) {
+  const el = node && (node[0] || node);
+  return String((el && (el.tagName || el.name)) || "").toLowerCase();
+}
+
+const NAV_NOISE =
+  /^(sport|séries|series|divertissement|accueil|direct|replay|programmes|m6\+?\s*actu|documentaires|cinéma|cinema|jeux|info|actualités|actualites|actu|télé-réalité|people|santé|sante|culture|mode|shopping|régions|regions|m6\+?|voir plus|partager|suivre|ustensiles?|ingr[ée]dients?)$/i;
+
+function cleanIngredientLine(raw, title) {
+  if (!raw) return "";
+  // M6 wraps nav icons in <noscript> tags which cheerio exposes as literal markup text
+  if (/<img|\.svg\b|alt=|src=|https?:\/\/|data:image/i.test(raw)) return "";
+  const t = cleanText(raw.replace(/<[^>]*>/g, " ")).replace(/[;\s]+$/, "");
+  if (!t || t.length < 2 || t.length > 200) return "";
+  if (NAV_NOISE.test(t)) return "";
+  if (
+    /^(lire aussi|publi[ée] le|les ingr[ée]dients|ingr[ée]dients|ustensiles?|temps de|pour\s+\d+\s+personnes|étape\s*\d+)/i.test(
+      t
+    )
+  )
+    return "";
+  if (title && normalizeText(t) === normalizeText(title)) return "";
+  if (/tous en cuisine|actu\.m6\.fr|cyril lignac/i.test(t)) return "";
+  return t;
+}
+
+function extractSectionList($, root, headingRegex, options = {}) {
+  const { sanitize = (s) => cleanText(s), stopOnUstensiles = false, max = 120 } = options;
   // Find heading containing the regex, then collect following li/p until next h2
   const results = [];
   let heading = null;
-  $("h2, h3").each((_, el) => {
+  root.find("h2, h3").each((_, el) => {
     const t = cleanText($(el).text());
     if (headingRegex.test(t)) heading = $(el);
   });
@@ -264,15 +291,18 @@ function extractSectionList($, headingRegex) {
 
   let node = heading.next();
   while (node.length) {
-    const tag = ((node.tagName || node.name || "") + "").toLowerCase();
+    const tag = elementTag(node);
     if (tag === "h2") break;
+    if (node.closest("nav, header, footer, noscript, script, style").length) break;
+    if (stopOnUstensiles && tag === "p" && /^ustensiles?$/i.test(cleanText($(node).text()))) break;
+
     if (tag === "ul" || tag === "ol") {
       node.find("li").each((_, li) => {
-        const t = cleanText($(li).text());
+        const t = sanitize($(li).text());
         if (t) results.push(t);
       });
     } else if (tag === "p") {
-      const t = cleanText($(node).text());
+      const t = sanitize($(node).text());
       // sometimes ingredients are in <p> lines
       if (t && t.length > 2 && t.length < 300 && !/^étape/i.test(t) && !/^lire aussi/i.test(t)) {
         // Heuristic: ingredient-like lines often start with number/bullet or contain 'g ', 'cl ', 'cuil'
@@ -282,7 +312,7 @@ function extractSectionList($, headingRegex) {
       }
     }
     node = node.next();
-    if (results.length > 120) break;
+    if (results.length > max) break;
   }
   // dedupe while preserving order
   return [...new Set(results)];
@@ -290,6 +320,11 @@ function extractSectionList($, headingRegex) {
 
 function parseRecipePage(html, url, meta) {
   const $ = cheerio.load(html);
+  const root = $(".the-content").first().length
+    ? $(".the-content").first()
+    : $("article").first().length
+      ? $("article").first()
+      : $.root();
 
   const title =
     cleanText($("h1").first().text()) ||
@@ -310,20 +345,18 @@ function parseRecipePage(html, url, meta) {
   const dateMatch = $("body").text().match(/Publié le\s*(\d{2}\/\d{2}\/\d{4})/);
   const date = meta?.date || (dateMatch ? dateMatch[1] : null);
 
-  // Ingredients: try structured sections
-  let ingredients = extractSectionList($, /ingr[ée]dients?/i);
-  // Fallback: look for list items after "Ingrédients" in raw text block
+  // Ingredients: try structured sections inside the article content only
+  let ingredients = extractSectionList($, root, /ingr[ée]dients?/i, {
+    sanitize: (s) => cleanIngredientLine(s, title),
+    stopOnUstensiles: true,
+  });
+  // Fallback: grab article-only li elements that look like ingredients
   if (ingredients.length === 0) {
-    $("ul li, ol li").each((_, li) => {
-      const t = cleanText($(li).text());
-      if (!t) return;
-      // only take if nearby context suggests ingredients
-    });
-    // broader fallback: grab li elements that look like ingredients
     const candidates = [];
-    $("li").each((_, li) => {
-      const t = cleanText($(li).text());
-      if (t && t.length < 200 && /(\d|½|¼|cuil|g\b|cl\b|ml\b|kg\b|pincée|bouquet|tranche|filet)/i.test(t)) {
+    root.find("li").each((_, li) => {
+      if ($(li).closest("nav, header, footer, noscript, script, style").length) return;
+      const t = cleanIngredientLine($(li).text(), title);
+      if (t && /(\d|½|¼|cuil|g\b|cl\b|ml\b|kg\b|pincée|bouquet|tranche|filet)/i.test(t)) {
         candidates.push(t);
       }
     });
@@ -333,8 +366,8 @@ function parseRecipePage(html, url, meta) {
 
   // Steps
   let steps = [];
-  // Look for "étape" headings / paragraphs
-  $("h2, h3, h4, p, li").each((_, el) => {
+  // Look for "étape" headings / paragraphs inside the article content only
+  root.find("h2, h3, h4, p, li").each((_, el) => {
     const tag = ((el.tagName || el.name || "") + "").toLowerCase();
     const t = cleanText($(el).text());
     if (!t) return;
@@ -358,7 +391,7 @@ function parseRecipePage(html, url, meta) {
 
   // Fallback step extraction: get paragraphs after "étapes de préparation"
   if (steps.length === 0) {
-    const stepSection = extractSectionList($, /étapes?\s+de\s+préparation|préparation/i);
+    const stepSection = extractSectionList($, root, /étapes?\s+de\s+préparation|préparation/i);
     if (stepSection.length > 0) {
       steps = stepSection.map((t, i) => ({ title: `Étape ${i + 1}`, text: t }));
     }
@@ -367,7 +400,7 @@ function parseRecipePage(html, url, meta) {
   // Another fallback: capture p tags between "étapes" heading and next h2
   if (steps.length === 0) {
     let inSteps = false;
-    $("h2, h3, p, ol li").each((_, el) => {
+    root.find("h2, h3, p, ol li").each((_, el) => {
       const tag = ((el.tagName || el.name || "") + "").toLowerCase();
       const t = cleanText($(el).text());
       if ((tag === "h2" || tag === "h3") && /étape|préparation/i.test(t)) { inSteps = true; return; }
@@ -383,14 +416,10 @@ function parseRecipePage(html, url, meta) {
     .map((s) => ({ title: s.title.trim(), text: (s.text || "").trim() }))
     .filter((s) => s.title || s.text);
 
-  // Clean ingredients - remove section labels that slipped in
-  ingredients = ingredients.filter((t) => {
-    if (/^ingr[ée]dients?$/i.test(t)) return false;
-    if (/^ustensiles?$/i.test(t)) return false;
-    if (/^pour\s+\d+/i.test(t)) return true; // keep "Pour X personnes" as marker? maybe filter
-    if (/^(pour la|pour le|pour les)\s/i.test(t)) return true;
-    return true;
-  });
+  // Final safety net: drop any stray markup / navigation / section labels
+  ingredients = [...new Set(ingredients)]
+    .map((t) => cleanIngredientLine(t, title))
+    .filter(Boolean);
 
   return {
     url,
