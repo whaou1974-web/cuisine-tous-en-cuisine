@@ -145,7 +145,7 @@ export default async function RecipePage({ params }) {
                 originale.
               </p>
               <a href={recipe.url} target="_blank" rel="noopener noreferrer">
-                Voir la recette sur M6
+                Voir la recette sur {recipe.source === "cuisineaz" ? "CuisineAZ" : "M6"}
                 <svg
                   width="16"
                   height="16"
@@ -196,7 +196,7 @@ export default async function RecipePage({ params }) {
             <div className="source-box">
               Source :{" "}
               <a href={recipe.url} target="_blank" rel="noopener noreferrer">
-                M6 / actu.m6.fr
+                {recipe.sourceLabel || (recipe.source === "cuisineaz" ? "CuisineAZ" : "M6 / actu.m6.fr")}
               </a>
             </div>
           </div>
